@@ -84,7 +84,7 @@ byteterrain service status
 sudo byteterrain service logs
 ```
 
-The installer creates a dedicated unprivileged `byteterrain` account and checks directory access. If access fails, grant the account read and traversal permission on the directories you intend to expose and traversal on their parents. For example, on an ACL-enabled filesystem with accessible parent directories, use `sudo setfacl -m u:byteterrain:rx /mnt/storage`. Apply appropriate permissions to private subdirectories separately and rerun installation.
+By default, the installer creates a dedicated unprivileged `byteterrain` account and checks directory access. If access fails, grant the account read and traversal permission on the directories you intend to expose and traversal on their parents. For example, on an ACL-enabled filesystem with accessible parent directories, use `sudo setfacl -m u:byteterrain:rx /mnt/storage`. Apply appropriate permissions to private subdirectories separately and rerun installation.
 
 Installation writes the binary to `/usr/local/bin/byteterrain`, configuration to `/etc/byteterrain/config.toml` and the unit to `/etc/systemd/system/byteterrain.service`. It enables startup at boot, starts the service and prints the dashboard addresses. The service keeps data in `/var/lib/byteterrain` and logs to journald. If a target mount disappears, the service keeps the previous map and retries on the next scan.
 
@@ -98,10 +98,23 @@ sudo byteterrain service restart
 
 Remove the unit and installed binary with `sudo byteterrain service uninstall`. To also delete configuration and report data, use `sudo byteterrain service uninstall --purge` instead and confirm with `DELETE`. The system account remains so existing access rules retain their owner.
 
+### Scanning protected directories
+
+To include protected directories on the root filesystem, install with the opt-in flag and your usual listener and schedule options.
+
+```sh
+sudo ./byteterrain service install / --full-scan --host 127.0.0.1 --interval 1h
+```
+
+The HTTP service keeps an empty capability set. A separate systemd worker runs as `byteterrain-scan` for each scan with only `CAP_DAC_READ_SEARCH`. It sees the filesystem read-only, accepts a configured target number through a local Unix socket and returns file metadata. The web service writes the SQLite index and SVGs. Mount boundaries, symlinks, exclusions and hard-link deduplication still apply. Drive usage can differ from the sum of allocated file blocks.
+
+**Privacy:** Everyone with dashboard access can see private filenames, paths and sizes from the configured targets. Restrict access to trusted devices. The scanner does not open regular files for reading. Reinstall without `--full-scan` to remove the worker and socket. Previous snapshots remain available until they expire or are removed.
+
 ## Options
 
 | Option | Default | Purpose |
 | --- | --- | --- |
+| `--full-scan` | Off | Include protected directories with a separate worker during service operation |
 | `--host` | `0.0.0.0` | HTTP bind address |
 | `--port` | `8080` | HTTP port |
 | `--https-port` | Off | Additional HTTPS port |

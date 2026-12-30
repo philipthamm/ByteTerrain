@@ -64,10 +64,12 @@ func install(c Config, resetSchedule bool) error {
 			}
 		}
 	}
-	for _, t := range c.Targets {
-		for _, flag := range []string{"-r", "-x"} {
-			if exec.Command("runuser", "-u", "byteterrain", "--", "test", flag, t.Path).Run() != nil {
-				return fmt.Errorf("grant byteterrain read and directory traversal access to %q before installing", t.Path)
+	if !c.FullScan {
+		for _, t := range c.Targets {
+			for _, flag := range []string{"-r", "-x"} {
+				if exec.Command("runuser", "-u", "byteterrain", "--", "test", flag, t.Path).Run() != nil {
+					return fmt.Errorf("grant byteterrain read and directory traversal access to %q before installing", t.Path)
+				}
 			}
 		}
 	}
@@ -90,7 +92,14 @@ func install(c Config, resetSchedule bool) error {
 	if e = atomicWrite(configPath, data, 0644); e != nil {
 		return e
 	}
-	if e = atomicWrite(unitPath, []byte(unit), 0644); e != nil {
+	if e = configureScanner(c.FullScan); e != nil {
+		return e
+	}
+	webUnit := unit
+	if c.FullScan {
+		webUnit = strings.Replace(unit, "[Unit]", "[Unit]\nRequires=byteterrain-scan.socket\nAfter=byteterrain-scan.socket", 1)
+	}
+	if e = atomicWrite(unitPath, []byte(webUnit), 0644); e != nil {
 		return e
 	}
 	if e = command("systemctl", "daemon-reload"); e != nil {
@@ -168,6 +177,9 @@ func service(args []string) error {
 		if e := command("systemctl", "disable", "--now", "byteterrain.service"); e != nil {
 			return e
 		}
+		if e := removeScanner(); e != nil {
+			return e
+		}
 		for _, p := range []string{unitPath, binary} {
 			if e := os.Remove(p); e != nil {
 				return e
@@ -185,4 +197,69 @@ func service(args []string) error {
 		return nil
 	}
 	return errors.New("unknown service action, see --help")
+}
+
+const (
+	scannerUnit  = "/etc/systemd/system/byteterrain-scan@.service"
+	socketUnit   = "/etc/systemd/system/byteterrain-scan.socket"
+	socketConfig = `[Unit]
+Description=ByteTerrain private scan socket
+PartOf=byteterrain.service
+
+[Socket]
+ListenStream=` + socketPath + `
+Accept=yes
+SocketUser=root
+SocketGroup=byteterrain
+SocketMode=0660
+RemoveOnStop=yes
+MaxConnections=2
+`
+	scannerConfig = `[Unit]
+Description=ByteTerrain filesystem metadata scanner
+PartOf=byteterrain-scan.socket
+
+[Service]
+User=byteterrain-scan
+Group=byteterrain-scan
+ExecStart=/usr/local/bin/byteterrain scan-worker
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/
+UMask=0077
+`
+)
+
+func removeScanner() error {
+	if _, err := os.Stat(socketUnit); err == nil {
+		if err := command("systemctl", "stop", "byteterrain-scan.socket"); err != nil {
+			return err
+		}
+	}
+	for _, path := range []string{socketUnit, scannerUnit} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func configureScanner(enabled bool) error {
+	if !enabled {
+		return removeScanner()
+	}
+	if exec.Command("id", "-u", "byteterrain-scan").Run() != nil {
+		if err := command("useradd", "--system", "--user-group", "--home-dir", "/nonexistent", "--no-create-home", "--shell", "/usr/sbin/nologin", "byteterrain-scan"); err != nil {
+			return err
+		}
+	}
+	if err := atomicWrite(scannerUnit, []byte(scannerConfig), 0644); err != nil {
+		return err
+	}
+	return atomicWrite(socketUnit, []byte(socketConfig), 0644)
 }
