@@ -54,7 +54,7 @@ type walker struct {
 	*Progress
 	config Config
 	target Target
-	tx     *sql.Tx
+	emit   func(scanEntry) error
 	seen   map[uint64]bool
 	next   int64
 }
@@ -67,6 +67,9 @@ func (w *walker) skip(path string, e error) {
 func (w *walker) excluded(path string) bool {
 	if path == w.config.Output {
 		return true
+	}
+	if len(w.config.Exclude) == 0 {
+		return false
 	}
 	rel, _ := filepath.Rel(w.target.Path, path)
 	for _, p := range w.config.Exclude {
@@ -137,7 +140,7 @@ func (w *walker) walk(dir *os.File, id int64) (int64, error) {
 			default:
 				continue
 			}
-			if _, e := w.tx.Exec("INSERT INTO nodes VALUES(?,?,?,?,?)", child, id, strings.ToValidUTF8(name, "�"), n, folder); e != nil {
+			if e := w.emit(scanEntry{child, id, strings.ToValidUTF8(name, "�"), n, folder}); e != nil {
 				return 0, e
 			}
 			total += n
@@ -189,7 +192,15 @@ func index(dir string) (*sql.DB, Result, error) {
 	}
 	return db, r, nil
 }
-func scan(ctx context.Context, c Config, t Target, p *Progress) (Result, error) {
+
+type scanEntry struct {
+	ID, Parent int64
+	Name       string
+	Bytes      int64
+	Folder     bool
+}
+
+func collect(ctx context.Context, c Config, t Target, p *Progress, emit func(scanEntry) error) (Result, error) {
 	var r Result
 	check := func() error {
 		path, e := filepath.EvalSymlinks(t.Path)
@@ -205,6 +216,32 @@ func scan(ctx context.Context, c Config, t Target, p *Progress) (Result, error) 
 	if e := check(); e != nil {
 		return r, e
 	}
+	w := walker{ctx, p, c, t, emit, map[uint64]bool{}, 0}
+	fd, e := unix.Openat2(unix.AT_FDCWD, t.Path, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
+	if e != nil {
+		return r, fmt.Errorf("openat2 on scan target: %w", e)
+	}
+	var stat unix.Statfs_t
+	if e = unix.Fstatfs(fd, &stat); e != nil {
+		unix.Close(fd)
+		return r, e
+	}
+	if stat.Type == unix.PROC_SUPER_MAGIC || stat.Type == unix.SYSFS_MAGIC || stat.Type == unix.DEBUGFS_MAGIC {
+		unix.Close(fd)
+		return r, errors.New("virtual filesystem")
+	}
+	_, e = w.walk(os.NewFile(uintptr(fd), t.Path), 0)
+	if e != nil {
+		return r, e
+	}
+	if e = check(); e != nil {
+		return r, e
+	}
+	return Result{Files: p.Files.Load(), Bytes: p.Bytes.Load(), Skipped: p.Skipped.Load(), Total: int64(stat.Blocks) * stat.Bsize, Free: int64(stat.Bfree) * stat.Bsize}, nil
+}
+
+func scan(ctx context.Context, c Config, t Target, p *Progress) (Result, error) {
+	var r Result
 	dir := c.dir(t)
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return r, e
@@ -229,26 +266,25 @@ func scan(ctx context.Context, c Config, t Target, p *Progress) (Result, error) 
 		return r, e
 	}
 	defer tx.Rollback()
-	w := walker{ctx, p, c, t, tx, map[uint64]bool{}, 0}
-	fd, e := unix.Openat2(unix.AT_FDCWD, t.Path, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
-	if e != nil {
-		return r, fmt.Errorf("openat2 on scan target: %w", e)
-	}
-	var stat unix.Statfs_t
-	if e = unix.Fstatfs(fd, &stat); e != nil {
-		unix.Close(fd)
-		return r, e
-	}
-	if stat.Type == unix.PROC_SUPER_MAGIC || stat.Type == unix.SYSFS_MAGIC || stat.Type == unix.DEBUGFS_MAGIC {
-		unix.Close(fd)
-		return r, errors.New("virtual filesystem")
-	}
-	_, e = w.walk(os.NewFile(uintptr(fd), t.Path), 0)
+	stmt, e := tx.Prepare("INSERT INTO nodes VALUES(?,?,?,?,?)")
 	if e != nil {
 		return r, e
 	}
-	now := time.Now().UTC()
-	r = Result{p.Files.Load(), p.Bytes.Load(), p.Skipped.Load(), int64(stat.Blocks) * stat.Bsize, int64(stat.Bfree) * stat.Bsize, fmt.Sprintf("ByteTerrain_%s_%s.svg", t.key(), now.Format("20060102_150405.000000000")), now}
+	defer stmt.Close()
+	emit := func(item scanEntry) error {
+		_, err := stmt.Exec(item.ID, item.Parent, item.Name, item.Bytes, item.Folder)
+		return err
+	}
+	if c.FullScan {
+		r, e = remoteScan(ctx, c, t, p, emit)
+	} else {
+		r, e = collect(ctx, c, t, p, emit)
+	}
+	if e != nil {
+		return r, e
+	}
+	r.Time = time.Now().UTC()
+	r.Report = fmt.Sprintf("ByteTerrain_%s_%s.svg", t.key(), r.Time.Format("20060102_150405.000000000"))
 	b, _ := json.Marshal(r)
 	if _, e = tx.Exec("INSERT INTO summary VALUES(?)", b); e != nil {
 		return r, e
@@ -266,8 +302,8 @@ func scan(ctx context.Context, c Config, t Target, p *Progress) (Result, error) 
 	if e = db.Close(); e != nil {
 		return r, e
 	}
-	if e = check(); e != nil {
-		return r, e
+	if m, err := mount(t.Path); err != nil || m != t.Mount {
+		return r, errors.New("mount unavailable")
 	}
 	if e = ctx.Err(); e != nil {
 		return r, e

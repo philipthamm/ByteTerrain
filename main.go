@@ -26,7 +26,7 @@ type Config struct {
 	Port, Keep, HTTPSPort  int
 	TLSCert, TLSKey        string
 	Exclude                []string
-	NoSchedule             bool
+	NoSchedule, FullScan   bool
 }
 
 func (c Config) address() string     { return net.JoinHostPort(c.Host, fmt.Sprint(c.Port)) }
@@ -48,6 +48,7 @@ func run(a []string) error {
 	f.StringVar(&c.TLSCert, "tls-cert", "", "PEM server certificate chain")
 	f.StringVar(&c.TLSKey, "tls-key", "", "PEM private key")
 	f.StringVar(&c.Interval, "interval", "1h", "Scan interval (minimum 1m)")
+	f.BoolVar(&c.FullScan, "full-scan", false, "Use a separate systemd worker to scan protected directories (service install only)")
 	f.BoolVar(&c.NoSchedule, "no-schedule", false, "Disable periodic scans")
 	f.StringVar(&c.Output, "output", "./byteterrain-data", "Private report and index directory")
 	f.IntVar(&c.Keep, "keep", 30, "Reports per target")
@@ -72,7 +73,7 @@ The web interface has no authentication. Use a trusted network.`)
 		fmt.Println(version)
 		return nil
 	}
-	if a[0] == "daemon" {
+	if a[0] == "daemon" || a[0] == "scan-worker" {
 		b, e := os.ReadFile(configPath)
 		if e != nil {
 			return e
@@ -103,6 +104,9 @@ The web interface has no authentication. Use a trusted network.`)
 		} else if e != nil {
 			return e
 		}
+		if c.FullScan && a[0] != "service" {
+			return errors.New("--full-scan requires service install")
+		}
 		if a[0] == "service" && f.Changed("output") {
 			return errors.New("the service uses " + stateDir)
 		}
@@ -131,6 +135,12 @@ The web interface has no authentication. Use a trusted network.`)
 	}
 	if len(c.Targets) == 0 {
 		return errors.New("specify at least one directory")
+	}
+	if a[0] == "scan-worker" {
+		if !c.FullScan || c.Output != stateDir {
+			return errors.New("full scanning is disabled")
+		}
+		return worker(c, os.Stdin, os.Stdout)
 	}
 	if c.Keep < 1 || c.Port < 1 || c.Port > 65535 {
 		return errors.New("invalid retention or port")
