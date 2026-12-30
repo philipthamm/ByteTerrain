@@ -16,8 +16,8 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./... && go test -race ./...
       - run: CGO_ENABLED=0 go build -o byteterrain .
-      - run: npm install --no-save playwright@1.58.2 && npx playwright install --with-deps chromium
-      - run: node tests/browser.cjs
+      - run: npm install --no-save --no-audit --no-fund playwright@1.58.2
+      - run: BROWSER_CHANNEL=chrome node tests/browser.cjs
   systemd:
     runs-on: ubuntu-24.04
     steps:

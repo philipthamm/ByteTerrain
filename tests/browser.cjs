@@ -29,14 +29,19 @@ async function run() {
   );
   let browser;
   try {
-    browser = await chromium.launch();
     for (const mobile of [false, true]) {
-      const p = await browser.newPage({
-        viewport: mobile
-          ? { width: 390, height: 844 }
-          : { width: 1400, height: 940 },
-        hasTouch: mobile,
-      });
+      // Chrome does not allow PWA installation in incognito contexts.
+      browser = await chromium.launchPersistentContext(
+        path.join(tmp, mobile ? "mobile" : "desktop"),
+        {
+          channel: process.env.BROWSER_CHANNEL,
+          viewport: mobile
+            ? { width: 390, height: 844 }
+            : { width: 1400, height: 940 },
+          hasTouch: mobile,
+        },
+      );
+      const p = await browser.newPage();
       const errors = [];
       p.on("pageerror", (e) => errors.push(e.message));
       await p.goto("http://127.0.0.1:18829");
@@ -113,7 +118,8 @@ async function run() {
       await p.context().setOffline(false);
       await p.waitForSelector("#tree .entry", { timeout: 10000 });
       assert.deepEqual(errors, []);
-      await p.close();
+      await browser.close();
+      browser = null;
     }
   } finally {
     if (browser) await browser.close();
