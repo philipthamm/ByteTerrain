@@ -232,7 +232,7 @@ func scan(ctx context.Context, c Config, t Target, p *Progress) (Result, error) 
 	w := walker{ctx, p, c, t, tx, map[uint64]bool{}, 0}
 	fd, e := unix.Openat2(unix.AT_FDCWD, t.Path, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
 	if e != nil {
-		return r, e
+		return r, fmt.Errorf("openat2 on scan target: %w", e)
 	}
 	var stat unix.Statfs_t
 	if e = unix.Fstatfs(fd, &stat); e != nil {

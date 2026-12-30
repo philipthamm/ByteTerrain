@@ -35,7 +35,6 @@ StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
-RestrictSUIDSGID=yes
 
 [Install]
 WantedBy=multi-user.target
