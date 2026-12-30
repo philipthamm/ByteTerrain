@@ -1,0 +1,29 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test -race ./...
+      - run: CGO_ENABLED=0 go build -o byteterrain .
+      - run: npm install --no-save playwright@1.58.2 && npx playwright install --with-deps chromium
+      - run: node tests/browser.cjs
+      - run: bash tests/systemd.sh
+  builds:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 GOARCH=${{ matrix.arch }} go build -trimpath .
