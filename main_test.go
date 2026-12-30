@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -205,4 +206,40 @@ func TestGroupedTiles(t *testing.T) {
 		t.Fatal(boxes)
 	}
 	checkCoverage(t, boxes, 600*400, 2000)
+}
+
+func TestTreeAndGroupedSelection(t *testing.T) {
+	c, target := fixture(t)
+	c.Targets = []Target{target}
+	for i := range 215 {
+		must(t, os.WriteFile(filepath.Join(target.Path, fmt.Sprintf("item%d.png", i)), []byte("sample"), 0600))
+	}
+	r, e := scan(t.Context(), c, target, &Progress{})
+	must(t, e)
+	handler := (&server{c: c}).handler()
+	query := func(route string, code int) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/"+route, nil))
+		if w.Code != code {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return w
+	}
+	query("tree?target=0&id=0&report=old&offset=0", 409)
+	query("tree?target=0&id=0&report="+r.Report+"&offset=-1", 400)
+	var page struct {
+		Items []treeNode
+		More  bool
+	}
+	must(t, json.Unmarshal(query("tree?target=0&id=0&report="+r.Report+"&offset=200", 200).Body.Bytes(), &page))
+	if len(page.Items) != 15 || page.More {
+		t.Fatal(page)
+	}
+	chosen := page.Items[0]
+	m := query(fmt.Sprintf("map?target=0&id=0&width=240&height=160&report=%s&focus=%d", r.Report, chosen.ID), 200)
+	var data []Box
+	must(t, json.Unmarshal(m.Body.Bytes(), &data))
+	if m.Header().Get("X-ByteTerrain-View") != "detail" || len(data) == 0 || data[0].ID != chosen.ID || data[0].Bytes != chosen.Bytes {
+		t.Fatal(data)
+	}
 }

@@ -8,7 +8,11 @@ async function run() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bt-"));
   const dir = path.join(tmp, "drive");
   fs.mkdirSync(dir + "/photos", { recursive: true });
-  fs.writeFileSync(dir + "/photos/image.jpg", "usage");
+  fs.writeFileSync(dir + "/photos/image.jpg", Buffer.alloc(12288));
+  fs.writeFileSync(dir + "/notes.txt", "usage");
+  fs.mkdirSync(dir + "/empty");
+  for (let i = 0; i < 101; i++)
+    fs.writeFileSync(dir + "/empty/" + i + ".txt", "");
   const proc = spawn(
     "./byteterrain",
     [
@@ -44,9 +48,29 @@ async function run() {
         true,
       );
       const click = mobile ? "tap" : "click";
-      await p.locator("canvas")[click]();
-      await p.getByText("photos", { exact: true }).waitFor();
-      await p.locator("canvas")[click]();
+      const folder = p.locator('.name[title="photos"]');
+      await folder.waitFor();
+      await folder[click]();
+      await p.waitForSelector("#selection");
+      assert.equal(await p.locator(".selected .share").textContent(), "75.00%");
+      await p.getByRole("button", { name: "Expand photos" })[click]();
+      await p.locator('.name[title="image.jpg"]')[click]();
+      assert.equal(await p.locator(".selected .share").textContent(), "75.00%");
+      await p.waitForFunction(
+        () =>
+          document.querySelector("#selection")?.dataset.id ===
+          document.querySelector(".entry.selected")?.dataset.id,
+      );
+      await p.getByRole("button", { name: "Collapse photos" })[click]();
+      await p.getByRole("button", { name: "Expand empty" })[click]();
+      await p.getByText("Show more")[click]();
+      await p.locator('.name[title="100.txt"]')[click]();
+      await p.getByText("0 B · No allocated space").waitFor();
+      await p.locator("#tree .entry").first().locator(".name")[click]();
+      await p.waitForSelector('#selection[data-id="0"]');
+      await p.locator("#map")[click]();
+      await p.locator("#crumbs").getByText("photos", { exact: true }).waitFor();
+      await p.locator("#map")[click]();
       await p.locator("h2").getByText("image.jpg").waitFor();
       await p.locator("dialog button").first().click();
       await p.locator("#back").click();

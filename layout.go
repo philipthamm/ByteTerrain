@@ -367,3 +367,44 @@ func svg(t Target, r Result, boxes []Box) []byte {
 	b.WriteString("</g></svg>")
 	return b.Bytes()
 }
+
+// A small entry may disappear into an aggregate in the overview. A detail
+// view compares it with nearby siblings of similar size using the same index.
+func detail(db *sql.DB, parent, selected int64, w, h float64) ([]Box, error) {
+	var n int64
+	if e := db.QueryRow("SELECT bytes FROM nodes WHERE parent=? AND id=?", parent, selected).Scan(&n); e != nil {
+		return nil, e
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	rows, e := db.Query(`SELECT id,name,bytes,folder FROM nodes
+ WHERE parent=? AND bytes BETWEEN ? AND ? AND (bytes < ? OR id >= ?)
+ ORDER BY bytes DESC,id LIMIT 16`, parent, max(1, n/4), n, n, selected)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var items []Box
+	var total int64
+	for rows.Next() {
+		var b Box
+		if e = rows.Scan(&b.ID, &b.Name, &b.Bytes, &b.Folder); e != nil {
+			return nil, e
+		}
+		b.Path = b.Name
+		if !b.Folder {
+			b.Group, b.Color = color(b.Name)
+		}
+		total += b.Bytes
+		items = append(items, b)
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	tile(items, Rect{0, 0, w, h}, total)
+	for i := range items {
+		items[i].Header = items[i].Folder && items[i].W >= 54 && items[i].H >= 60
+	}
+	return items, nil
+}

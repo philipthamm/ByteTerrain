@@ -32,8 +32,8 @@ function icon(node, name, title) {
 document
   .querySelectorAll("[data-icon]")
   .forEach((n) => icon(n, n.dataset.icon, n.title));
-const canvas = $("canvas"),
-  ctx = canvas.getContext("2d"),
+const map = $("#map"),
+  ctx = el("canvas").getContext("2d"),
   target = $("#target"),
   tip = $("#tip"),
   dialog = $("#modal"),
@@ -186,10 +186,151 @@ function update() {
   $("#history").disabled = !current.Reports?.length;
   if (Report !== report) {
     report = Report;
+    resetTree();
     openFolder([]);
   }
 }
-function openFolder(next) {
+let selected = null,
+  selectedRow = null;
+function choose(node, row, parents) {
+  selectedRow?.classList.remove("selected");
+  selectedRow?.querySelector(".name").removeAttribute("aria-current");
+  selectedRow = row;
+  selected = { ...node, parents };
+  row.classList.add("selected");
+  row.querySelector(".name").setAttribute("aria-current", "true");
+  if (
+    boxes.some((b) => b.ID === node.ID && node.ID && b.W >= 8 && b.H >= 8) ||
+    (!node.ID && !trail.length && $("#detail").hidden && boxes.length)
+  ) {
+    ++serial;
+    filter = "";
+    zoom = 1;
+    x = y = 0;
+    tip.hidden = true;
+    legend();
+    draw();
+  } else openFolder(parents, true);
+}
+function resetTree() {
+  selected = null;
+  selectedRow = null;
+  $("#directory").hidden = !report;
+  const root = $("#tree");
+  root.replaceChildren();
+  root.scrollTop = 0;
+  if (report)
+    addEntry(
+      root,
+      { ID: 0, Name: current.Path, Bytes: current.Bytes, Folder: true },
+      [],
+    );
+}
+function addEntry(parent, node, parents) {
+  const row = el("div"),
+    name = el("div"),
+    children = el("div");
+  row.className = "entry";
+  row.style.setProperty("--level", node.ID ? parents.length + 1 : 0);
+  row.dataset.id = node.ID;
+  name.className = "entry-name";
+  row.append(name);
+  parent.append(row, children);
+  children.hidden = true;
+  let loaded = false,
+    busy = false;
+  async function populate(offset = 0) {
+    if (busy) return;
+    busy = true;
+    const more = children.querySelector(":scope > .more");
+    try {
+      const res = await fetch(url("tree", { id: node.ID, offset, report }));
+      if (!res.ok) throw Error(await res.text());
+      const page = await res.json();
+      if (!row.isConnected) return;
+      loaded = true;
+      more?.remove();
+      for (const item of page.items)
+        addEntry(
+          children,
+          item,
+          [...parents, node].filter((n) => n.ID !== 0),
+        );
+      if (page.more)
+        button(children, "Show more", () =>
+          populate(offset + page.items.length),
+        ).className = "more";
+      if (!page.items.length) {
+        toggle.disabled = true;
+        toggle.title = "Empty folder";
+        toggle.setAttribute("aria-expanded", "false");
+      }
+    } catch (error) {
+      if (row.isConnected) {
+        more?.remove();
+        button(children, "Retry", () => populate(offset)).className = "more";
+      }
+    } finally {
+      busy = false;
+    }
+  }
+  let toggle;
+  if (node.Folder) {
+    toggle = button(name, "", () => {
+      children.hidden = !children.hidden;
+      toggle.setAttribute("aria-expanded", String(!children.hidden));
+      icon(
+        toggle,
+        "down",
+        (children.hidden ? "Expand " : "Collapse ") + node.Name,
+      );
+      if (!loaded && !children.hidden) populate();
+      if (children.hidden && children.contains(selectedRow))
+        choose(node, row, parents);
+    });
+    toggle.className = "toggle";
+    toggle.setAttribute("aria-expanded", "false");
+    icon(toggle, "down", "Expand " + node.Name);
+  } else name.append(Object.assign(el("span"), { className: "indent" }));
+  const select = button(name, "", () => choose(node, row, parents));
+  select.className = "name";
+  const symbol = el("i");
+  icon(symbol, node.Folder ? "folder" : "file");
+  if (node.Folder) symbol.dataset.folder = "";
+  else symbol.style.color = node.Color;
+  const label = el("span");
+  label.textContent = node.Name;
+  select.title = node.Name;
+  select.append(symbol, label);
+  const amount = el("span");
+  amount.textContent = size(node.Bytes);
+  const percent = current.Bytes ? (100 * node.Bytes) / current.Bytes : 0;
+  const share = el("div"),
+    bar = el("div"),
+    level = el("div"),
+    value = el("span");
+  share.className = "share";
+  bar.className = "bar";
+  level.style.width = percent + "%";
+  bar.append(level);
+  value.textContent =
+    percent > 0 && percent < 0.01 ? "<0.01%" : percent.toFixed(2) + "%";
+  share.append(bar, value);
+  row.append(amount, share);
+  row.onclick = (e) => {
+    if (!e.target.closest("button")) select.click();
+  };
+  if (!node.ID) toggle.click();
+}
+$("#detail").onclick = () => openFolder(trail);
+function openFolder(next, fromTree = false) {
+  if (!fromTree) {
+    selectedRow?.classList.remove("selected");
+    selectedRow?.querySelector(".name").removeAttribute("aria-current");
+    selectedRow = null;
+    selected = null;
+  }
+  $("#detail").hidden = true;
   trail = next;
   filter = "";
   zoom = 1;
@@ -217,15 +358,32 @@ async function load() {
     $("#legend").replaceChildren();
     return;
   }
+  const sameParent =
+    (selected?.parents.at(-1)?.ID || 0) === (trail.at(-1)?.ID || 0);
   try {
     const res = await fetch(
-      url("map", { width, height, id: trail.at(-1)?.ID || 0, report }),
+      url("map", {
+        width,
+        height,
+        id: trail.at(-1)?.ID || 0,
+        focus: sameParent ? selected?.ID || 0 : 0,
+        report,
+      }),
     );
     if (!res.ok) throw Error(await res.text());
     const data = await res.json();
     if (request !== serial) return;
+    if (
+      selected &&
+      !sameParent &&
+      !data.some((b) => b.ID === selected.ID && b.W >= 8 && b.H >= 8)
+    ) {
+      openFolder(selected.parents, true);
+      return;
+    }
     boxes = data;
-    $("#empty").hidden = !!boxes.length;
+    $("#detail").hidden = res.headers.get("X-ByteTerrain-View") !== "detail";
+    $("#empty").hidden = !!boxes.length || !!selected;
     $("#empty").textContent = "No allocated files";
     legend();
     draw();
@@ -234,14 +392,13 @@ async function load() {
   }
 }
 new ResizeObserver(() => {
-  width = canvas.clientWidth;
-  height = canvas.clientHeight;
-  canvas.width = width * devicePixelRatio;
-  canvas.height = height * devicePixelRatio;
+  width = map.clientWidth;
+  height = map.clientHeight;
+  map.setAttribute("viewBox", "0 0 " + width + " " + height);
   zoom = 1;
   x = y = 0;
   load();
-}).observe(canvas);
+}).observe(map);
 function legend() {
   const groups = new Map();
   for (const b of boxes)
@@ -261,59 +418,140 @@ function legend() {
   }
 }
 function draw() {
-  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, width, height);
+  map.replaceChildren();
   x = Math.max(width * (1 - zoom), Math.min(0, x));
   y = Math.max(height * (1 - zoom), Math.min(0, y));
+  function shape(type, attrs, content) {
+    const elem = document.createElementNS("http://www.w3.org/2000/svg", type);
+    for (const [key, val] of Object.entries(attrs)) elem.setAttribute(key, val);
+    if (content !== undefined) elem.textContent = content;
+    map.append(elem);
+    return elem;
+  }
+  function text(label, left, base, font, fill, limit) {
+    ctx.font = font;
+    let value = label.slice(0, 100);
+    if (ctx.measureText(value).width > limit || value !== label) {
+      while (value && ctx.measureText(value + "…").width > limit)
+        value = value.slice(0, -1);
+      value += "…";
+    }
+    const e = shape("text", { x: left, y: base, fill }, value);
+    e.style.font = font;
+  }
+  let focus;
   for (const b of boxes) {
     const l = b.X * zoom + x + 1,
       t = b.Y * zoom + y + 1,
       w = b.W * zoom - 2,
       h = b.H * zoom - 2;
     if (w <= 0 || h <= 0) continue;
-    ctx.fillStyle = b.Folder
+    if (selected?.ID === b.ID && b.ID)
+      focus = { x: l, y: t, width: w, height: h };
+    const fill = b.Folder
       ? "#eef2f6"
       : filter && filter !== b.Group
         ? "#eff2f5"
         : b.Color;
-    ctx.beginPath();
-    ctx.roundRect(l, t, w, h, Math.min(b.Folder ? 8 : 2, w / 8, h / 8));
-    ctx.fill();
+    shape("rect", {
+      x: l,
+      y: t,
+      width: w,
+      height: h,
+      fill,
+      rx: b.Folder ? 8 : 2,
+    });
     if (b.Folder) {
       if (!b.Header) continue;
       const title =
         trail.length || current.Path !== "/" ? b.Name : "/" + b.Name;
-      const right = l + w - 9;
-      const baseline = t + 23;
-      ctx.fillStyle = "#515d6b";
-      ctx.font = "600 12px system-ui";
       const amount = size(b.Bytes);
+      ctx.font = "600 12px system-ui";
       const reserve = w >= 134 ? ctx.measureText(amount).width + 12 : 0;
-      if (reserve) ctx.fillText(amount, right - reserve + 12, baseline);
-      ctx.fillStyle = "#202732";
-      ctx.font = "bold 14px system-ui";
-      let text = title;
-      while (text && ctx.measureText(text + "…").width > w - reserve - 18)
-        text = text.slice(0, -1);
-      ctx.fillText(text + (text === title ? "" : "…"), l + 9, baseline);
+      if (reserve)
+        text(amount, l + w - reserve, t + 23, ctx.font, "#515d6b", reserve);
+      text(
+        title,
+        l + 9,
+        t + 23,
+        "bold 14px system-ui",
+        "#202732",
+        w - reserve - 18,
+      );
       continue;
     }
-    if (b.Depth > 0 && zoom === 1) continue;
+    if (b.Depth > 0 && zoom === 1 && selected?.ID !== b.ID) continue;
     if (w < 54 || h < 26 || (filter && filter !== b.Group)) continue;
-    ctx.fillStyle = ["Databases", "System"].includes(b.Group)
-      ? "white"
-      : "#182330";
-    ctx.font = "600 13px system-ui";
-    let label = b.Name.slice(0, 90);
-    while (label.length && ctx.measureText(label + "…").width > w - 16)
-      label = label.slice(0, -1);
-    ctx.fillText(label + (label === b.Name ? "" : "…"), l + 8, t + 18);
-    if (h > 46 && w > 76) {
-      ctx.font = "12px system-ui";
-      ctx.fillText(size(b.Bytes), l + 8, t + 36);
-    }
+    const ink = ["Databases", "System"].includes(b.Group) ? "white" : "#182330";
+    text(b.Name, l + 8, t + 18, "600 13px system-ui", ink, w - 16);
+    if (h > 46 && w > 76)
+      text(size(b.Bytes), l + 8, t + 36, "12px system-ui", ink, w - 16);
   }
+  if (!selected || !width || !height || (!boxes.length && selected.Bytes))
+    return;
+  if (!selected.ID)
+    focus = { x: 3, y: 3, width: width - 6, height: height - 6 };
+  if (!focus) {
+    // A grouped or empty entry has no standalone rectangle at this scale.
+    // Label it explicitly instead of outlining unrelated files.
+    const w = Math.min(340, width - 18);
+    focus = { x: (width - w) / 2, y: height / 2 - 32, width: w, height: 64 };
+    shape("rect", { ...focus, rx: 9, fill: "white" });
+    text(
+      selected.Name,
+      focus.x + 14,
+      focus.y + 25,
+      "bold 14px system-ui",
+      "#202732",
+      w - 28,
+    );
+    text(
+      size(selected.Bytes) +
+        (selected.Bytes ? " · Grouped in this view" : " · No allocated space"),
+      focus.x + 14,
+      focus.y + 46,
+      "12px system-ui",
+      "#515d6b",
+      w - 28,
+    );
+  }
+  shape("path", {
+    d:
+      "M0 0H" +
+      width +
+      "V" +
+      height +
+      "H0Z M" +
+      focus.x +
+      " " +
+      focus.y +
+      "h" +
+      focus.width +
+      "v" +
+      focus.height +
+      "h-" +
+      focus.width +
+      "Z",
+    "fill-rule": "evenodd",
+    fill: "#17202f",
+    opacity: ".19",
+  });
+  shape("rect", {
+    ...focus,
+    rx: 7,
+    fill: "none",
+    stroke: "white",
+    "stroke-width": 6,
+  });
+  shape("rect", {
+    ...focus,
+    rx: 7,
+    fill: "none",
+    stroke: "#ff8610",
+    "stroke-width": 3,
+    id: "selection",
+    "data-id": selected.ID,
+  });
 }
 function scale(f, cx = width / 2, cy = height / 2) {
   const old = zoom;
@@ -344,14 +582,14 @@ function distance() {
   const [a, b] = pointers.values();
   return Math.hypot(a.offsetX - b.offsetX, a.offsetY - b.offsetY);
 }
-canvas.onpointerdown = (e) => {
-  canvas.setPointerCapture(e.pointerId);
+map.onpointerdown = (e) => {
+  map.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, e);
   start = e;
   moved = pointers.size > 1;
   tip.hidden = true;
 };
-canvas.onpointermove = (e) => {
+map.onpointermove = (e) => {
   const prev = pointers.get(e.pointerId);
   if (prev) {
     if (pointers.size === 2) {
@@ -379,9 +617,9 @@ canvas.onpointermove = (e) => {
   tip.style.top =
     Math.max(0, Math.min(height - tip.offsetHeight, e.offsetY + 12)) + "px";
 };
-canvas.onpointerleave = () => (tip.hidden = true);
-canvas.onpointercancel = (e) => pointers.delete(e.pointerId);
-canvas.onpointerup = (e) => {
+map.onpointerleave = () => (tip.hidden = true);
+map.onpointercancel = (e) => pointers.delete(e.pointerId);
+map.onpointerup = (e) => {
   pointers.delete(e.pointerId);
   if (moved) return;
   const b = hit(e);

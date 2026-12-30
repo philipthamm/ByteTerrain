@@ -19,6 +19,12 @@ import (
 //go:embed web/*
 var assets embed.FS
 
+type treeNode struct {
+	ID, Bytes   int64
+	Name, Color string
+	Folder      bool
+}
+
 type TargetState struct {
 	Path string
 	Result
@@ -174,8 +180,15 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Content-Disposition", "attachment")
 		http.ServeFile(w, r, filepath.Join(dir, name))
-	case "/api/map":
-		id, _ := strconv.ParseInt(q.Get("id"), 10, 64)
+	case "/api/map", "/api/tree":
+		id, err := strconv.ParseInt(q.Get("id"), 10, 64)
+		if q.Get("id") == "" {
+			id, err = 0, nil
+		}
+		if err != nil || id < 0 {
+			http.Error(w, "Invalid folder", 400)
+			return
+		}
 		width, _ := strconv.Atoi(q.Get("width"))
 		height, _ := strconv.Atoi(q.Get("height"))
 		db, res, e := index(dir)
@@ -188,7 +201,51 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Report changed", 409)
 			return
 		}
-		boxes, e := layout(db, id, float64(max(240, min(2400, width))), float64(max(160, min(1800, height))))
+		if r.URL.Path == "/api/tree" {
+			offset, err := strconv.Atoi(q.Get("offset"))
+			if err != nil || offset < 0 {
+				http.Error(w, "Invalid offset", 400)
+				return
+			}
+			rows, err := db.QueryContext(r.Context(), "SELECT id,name,bytes,folder FROM nodes WHERE parent=? ORDER BY bytes DESC,id LIMIT 101 OFFSET ?", id, offset)
+			if err != nil {
+				http.Error(w, "Cannot load folder", 500)
+				return
+			}
+			defer rows.Close()
+			nodes := []treeNode{}
+			for rows.Next() {
+				var node treeNode
+				if err = rows.Scan(&node.ID, &node.Name, &node.Bytes, &node.Folder); err != nil {
+					http.Error(w, "Cannot read entry", 500)
+					return
+				}
+				if !node.Folder {
+					_, node.Color = color(node.Name)
+				}
+				nodes = append(nodes, node)
+			}
+			if rows.Err() != nil {
+				http.Error(w, "Cannot read folder", 500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"items": nodes[:min(len(nodes), 100)], "more": len(nodes) > 100})
+			return
+		}
+		wMap, hMap := float64(max(240, min(2400, width))), float64(max(160, min(1800, height)))
+		boxes, e := layout(db, id, wMap, hMap)
+		if focus, err := strconv.ParseInt(q.Get("focus"), 10, 64); e == nil && err == nil && focus > 0 && !slices.ContainsFunc(boxes, func(b Box) bool { return b.ID == focus && b.W >= 8 && b.H >= 8 }) {
+			items, err := detail(db, id, focus, wMap, hMap)
+			if err != nil {
+				http.Error(w, "Invalid selection", 400)
+				return
+			}
+			if len(items) > 0 {
+				boxes = items
+				w.Header().Set("X-ByteTerrain-View", "detail")
+			}
+		}
 		if e != nil {
 			http.Error(w, "Cannot load map", 500)
 			return

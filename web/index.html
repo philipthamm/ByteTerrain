@@ -59,9 +59,17 @@
       <div id="progress" hidden></div>
       <div role="alert" id="error"></div>
       <section id="panel">
+        <section id="directory" aria-label="Scan contents" hidden>
+          <div class="tree-head">
+            <span>Name</span><span>Allocated</span
+            ><span title="Share of all scanned bytes">% of scan</span>
+          </div>
+          <div id="tree"></div>
+        </section>
         <div class="row">
           <button id="back" title="Go up" data-icon="back"></button>
           <div id="crumbs"></div>
+          <button id="detail" hidden title="Show all siblings">Detail ×</button>
           <div class="tools">
             <button id="minus" title="Zoom out" data-icon="minus"></button
             ><button id="plus" title="Zoom in" data-icon="plus"></button
@@ -73,10 +81,11 @@
           </div>
         </div>
         <div id="viewport">
-          <canvas
+          <svg
+            id="map"
             tabindex="0"
             aria-label="Storage map. Select a folder to explore."
-          ></canvas>
+          ></svg>
           <div id="empty">Waiting for scan</div>
           <div id="tip" hidden></div>
         </div>

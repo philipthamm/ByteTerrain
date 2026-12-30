@@ -47,6 +47,8 @@ Open `http://localhost:8080` or use the server's LAN address.
 
 > **Network access** — The default listener accepts unauthenticated HTTP on all interfaces. Anyone who can reach it can inspect file paths, download reports, change the schedule and start or cancel scans. Use a trusted network. For local access only, pass `--host 127.0.0.1`.
 
+Expand a folder with its arrow. Each row shows allocated bytes and the percentage of the entire scan, including when you expand subfolders. Select a row to outline its block in orange in the SVG below. If a file is grouped at the current scale, the detail view shows it alongside up to 15 similarly sized siblings. Use **Detail ×** to return to the full folder. Zero-byte entries show a label because they have no area. Selection is local to the dashboard. Downloaded reports remain snapshots of the scan.
+
 Select a target and tap a block to enter its folder. Tap again at file level for details. Use breadcrumbs to go back, drag to pan, pinch or use the zoom buttons, and select a legend entry to highlight a category. Folder panels show the directory and its allocated size when space permits. The map groups small entries by color and aligns runs of similarly sized files in rows. Columns within these rows share a width, so minor size differences are visible in the tooltips. File extensions keep their colors across scans.
 
 The scan button starts a scan of the selected target or cancels the running batch. The live counter shows files, allocated bytes and elapsed time. The previous map stays visible during a scan. History downloads earlier SVGs. Only the latest index is interactive.
