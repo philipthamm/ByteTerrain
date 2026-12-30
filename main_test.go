@@ -150,3 +150,59 @@ func TestAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestAlignedBand(t *testing.T) {
+	var data []Box
+	var total int64
+	for i := range 45 {
+		n := int64(100 + i%4)
+		data = append(data, Box{Bytes: n, Color: "#aaa", Name: fmt.Sprint(i)})
+		total += n
+	}
+	data = append(data, Box{Bytes: 3000, Color: "#bbb"})
+	total += 3000
+	boxes := arrange(data, Rect{0, 0, 660, 730}, total, "")
+	if len(boxes) != 46 {
+		t.Fatal(len(boxes))
+	}
+	for i, b := range boxes[:45] {
+		if b.X != boxes[i%9].X || b.W != boxes[i%9].W || b.Y != boxes[i/9*9].Y {
+			t.Fatalf("misaligned tile %d: %+v", i, b)
+		}
+	}
+	checkCoverage(t, boxes, 660*730, total)
+}
+func checkCoverage(t *testing.T, boxes []Box, area float64, total int64) {
+	t.Helper()
+	for i, a := range boxes {
+		area -= a.W * a.H
+		total -= a.Bytes
+		for _, b := range boxes[:i] {
+			if a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H {
+				t.Fatalf("overlap %+v %+v", a, b)
+			}
+		}
+	}
+	if total != 0 || area != 0 {
+		t.Fatal(total, area)
+	}
+}
+func TestGroupedTiles(t *testing.T) {
+	for _, n := range []int{7, 29, 127} {
+		a := make([]Box, n)
+		for i := range a {
+			a[i] = Box{Bytes: 10, Color: "#aaa"}
+		}
+		boxes := arrange(a, Rect{0, 0, 480, 600}, int64(n)*10, "")
+		checkCoverage(t, boxes, 480*600, int64(n)*10)
+	}
+	var small []Box
+	for i := range 2000 {
+		small = append(small, Box{Bytes: 1, Color: []string{"#111", "#222"}[i%2]})
+	}
+	boxes := arrange(small, Rect{0, 0, 600, 400}, 2000, "")
+	if len(boxes) != 2 || boxes[0].Color == boxes[1].Color {
+		t.Fatal(boxes)
+	}
+	checkCoverage(t, boxes, 600*400, 2000)
+}

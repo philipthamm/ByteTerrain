@@ -262,7 +262,8 @@ function legend() {
 }
 function draw() {
   ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, width, height);
   x = Math.max(width * (1 - zoom), Math.min(0, x));
   y = Math.max(height * (1 - zoom), Math.min(0, y));
   for (const b of boxes) {
@@ -272,14 +273,33 @@ function draw() {
       h = b.H * zoom - 2;
     if (w <= 0 || h <= 0) continue;
     ctx.fillStyle = b.Folder
-      ? "#e1e6ec"
+      ? "#eef2f6"
       : filter && filter !== b.Group
         ? "#eff2f5"
         : b.Color;
     ctx.beginPath();
-    ctx.roundRect(l, t, w, h, Math.min(6, w / 8, h / 8));
+    ctx.roundRect(l, t, w, h, Math.min(b.Folder ? 8 : 2, w / 8, h / 8));
     ctx.fill();
-    if (b.Folder && b.W > 32 && b.H > 32 && b.Depth < 5) continue;
+    if (b.Folder) {
+      if (!b.Header) continue;
+      const title =
+        trail.length || current.Path !== "/" ? b.Name : "/" + b.Name;
+      const right = l + w - 9;
+      const baseline = t + 23;
+      ctx.fillStyle = "#515d6b";
+      ctx.font = "600 12px system-ui";
+      const amount = size(b.Bytes);
+      const reserve = w >= 134 ? ctx.measureText(amount).width + 12 : 0;
+      if (reserve) ctx.fillText(amount, right - reserve + 12, baseline);
+      ctx.fillStyle = "#202732";
+      ctx.font = "bold 14px system-ui";
+      let text = title;
+      while (text && ctx.measureText(text + "…").width > w - reserve - 18)
+        text = text.slice(0, -1);
+      ctx.fillText(text + (text === title ? "" : "…"), l + 9, baseline);
+      continue;
+    }
+    if (b.Depth > 0 && zoom === 1) continue;
     if (w < 54 || h < 26 || (filter && filter !== b.Group)) continue;
     ctx.fillStyle = ["Databases", "System"].includes(b.Group)
       ? "white"
