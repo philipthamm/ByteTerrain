@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
@@ -38,9 +40,44 @@ jobs:
         with:
           go-version-file: go.mod
       - run: CGO_ENABLED=0 GOARCH=${{ matrix.arch }} go build -trimpath .
-  release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  automerge:
     needs: [verify, builds, systemd]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      merged_sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - name: Squash the tested revision
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          gh api "$endpoint" | jq -e --arg sha "$HEAD_SHA" '
+            .state == "open" and (.draft | not) and
+            .base.ref == "main" and .head.sha == $sha' >/dev/null
+          result=$(gh api --method PUT "$endpoint/merge" -f sha="$HEAD_SHA" -f merge_method=squash)
+          sha=$(jq -er 'select(.merged) | .sha' <<< "$result")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  # GitHub does not trigger a push workflow for merges made by GITHUB_TOKEN.
+  release:
+    needs: [verify, builds, systemd, automerge]
+    if: >-
+      !cancelled() &&
+      needs.verify.result == 'success' &&
+      needs.builds.result == 'success' &&
+      needs.systemd.result == 'success' &&
+      (github.event_name == 'push' || needs.automerge.outputs.merged_sha != '')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -48,6 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.automerge.outputs.merged_sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
@@ -57,10 +95,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          commit=$(git rev-parse HEAD)
           if git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then exit 0; fi
           last=$(git tag --list | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
           version=v0.1.0
           if [[ -n "$last" ]]; then version="${last%.*}.$((${last##*.}+1))"; fi
           bash release.sh "$version"
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create "$version" --target "$GITHUB_SHA" --title "ByteTerrain $version" --generate-notes dist/*.tar.gz dist/SHA256SUMS
+          gh release create "$version" --target "$commit" --title "ByteTerrain $version" --generate-notes dist/*.tar.gz dist/SHA256SUMS

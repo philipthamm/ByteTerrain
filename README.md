@@ -134,3 +134,11 @@ The release script writes AMD64 and ARM64 archives and SHA-256 checksums to `dis
 [Brand assets](branding/) · [MIT license](LICENSE)
 
 <img src="branding/patch.svg" width="100" alt="ByteTerrain patch">
+
+## Continuous integration and releases
+
+Pull requests to `main` run Go checks, browser tests, systemd lifecycle tests and Linux builds for AMD64 and ARM64. All four checks must pass on an up-to-date branch.
+
+**Ready-for-review pull requests from this repository merge automatically** once CI passes. Keep a PR in draft while it needs review. Marking it ready starts a fresh run. Fork contributions require a manual merge.
+
+CI squash-merges the tested revision and publishes the Linux archives and SHA-256 checksums from the resulting commit. Manual merges run the same checks on `main` before publication. Releases start at `v0.1.0` and increment the patch version.
