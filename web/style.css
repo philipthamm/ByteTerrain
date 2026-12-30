@@ -453,6 +453,31 @@ input {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.path-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  position: relative;
+}
+#current-path {
+  flex: 1;
+  min-width: 0;
+  max-height: 4.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#copy-path {
+  flex-shrink: 0;
+}
+#copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .tree-head,
 .entry {
   display: grid;
