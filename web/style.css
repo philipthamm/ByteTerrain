@@ -592,3 +592,19 @@ input {
   flex-shrink: 0;
   height: 30px;
 }
+#offline {
+  padding: 10px 12px;
+  color: var(--amber);
+  background: #fff1d8;
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+#content label {
+  display: block;
+  margin-top: 14px;
+}
+@media (display-mode: standalone) {
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

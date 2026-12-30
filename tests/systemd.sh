@@ -27,6 +27,14 @@ sleep 2
 byteterrain service status
 sudo byteterrain service uninstall
 sudo test -d /var/lib/byteterrain
-sudo ./byteterrain service install "$root/input" --host 127.0.0.1 --port 18835
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+  -keyout "$root/test.key" -out "$root/test.pem" -days 1 \
+  -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1'
+sudo chgrp byteterrain "$root/test.key"
+sudo chmod 640 "$root/test.key"
+sudo ./byteterrain service install "$root/input" --host 127.0.0.1 --port 18835 \
+  --https-port 18836 --tls-cert "$root/test.pem" --tls-key "$root/test.key"
+curl --cacert "$root/test.pem" -fsS https://127.0.0.1:18836/manifest.webmanifest | grep standalone
+curl -fsS http://127.0.0.1:18835/app-config.json | grep 18836
 echo DELETE | sudo byteterrain service uninstall --purge
 sudo test ! -e /var/lib/byteterrain

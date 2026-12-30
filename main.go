@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -22,7 +23,8 @@ type Target struct{ Path, Mount string }
 type Config struct {
 	Targets                []Target
 	Host, Output, Interval string
-	Port, Keep             int
+	Port, Keep, HTTPSPort  int
+	TLSCert, TLSKey        string
 	Exclude                []string
 	NoSchedule             bool
 }
@@ -42,6 +44,9 @@ func run(a []string) error {
 	f := pflag.NewFlagSet("byteterrain", pflag.ContinueOnError)
 	f.StringVar(&c.Host, "host", "0.0.0.0", "HTTP listening address")
 	f.IntVar(&c.Port, "port", 8080, "HTTP port")
+	f.IntVar(&c.HTTPSPort, "https-port", 0, "Additional HTTPS port for PWA installation")
+	f.StringVar(&c.TLSCert, "tls-cert", "", "PEM server certificate chain")
+	f.StringVar(&c.TLSKey, "tls-key", "", "PEM private key")
 	f.StringVar(&c.Interval, "interval", "1h", "Scan interval (minimum 1m)")
 	f.BoolVar(&c.NoSchedule, "no-schedule", false, "Disable periodic scans")
 	f.StringVar(&c.Output, "output", "./byteterrain-data", "Private report and index directory")
@@ -129,6 +134,21 @@ The web interface has no authentication. Use a trusted network.`)
 	}
 	if c.Keep < 1 || c.Port < 1 || c.Port > 65535 {
 		return errors.New("invalid retention or port")
+	}
+	if c.HTTPSPort != 0 || c.TLSCert != "" || c.TLSKey != "" {
+		if c.HTTPSPort < 1 || c.HTTPSPort > 65535 || c.HTTPSPort == c.Port || c.TLSCert == "" || c.TLSKey == "" {
+			return errors.New("use a distinct --https-port with --tls-cert and --tls-key")
+		}
+		for _, p := range []*string{&c.TLSCert, &c.TLSKey} {
+			abs, e := filepath.Abs(*p)
+			if e != nil {
+				return e
+			}
+			*p = abs
+		}
+		if _, e := tls.LoadX509KeyPair(c.TLSCert, c.TLSKey); e != nil {
+			return e
+		}
 	}
 	if !validInterval(c.Interval) {
 		return errors.New("invalid interval, use 1m or longer")

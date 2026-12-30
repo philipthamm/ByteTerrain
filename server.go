@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -259,6 +262,23 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events", s.events)
+	mux.HandleFunc("GET /app-config.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]int{"httpsPort": s.c.HTTPSPort})
+	})
+	// Offer only the public root if the configured chain includes a self-signed CA.
+	if s.c.HTTPSPort > 0 {
+		if pair, e := tls.LoadX509KeyPair(s.c.TLSCert, s.c.TLSKey); e == nil && len(pair.Certificate) > 1 {
+			root, e := x509.ParseCertificate(pair.Certificate[len(pair.Certificate)-1])
+			if e == nil && root.IsCA && root.CheckSignatureFrom(root) == nil {
+				mux.HandleFunc("GET /byteterrain-ca.crt", func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+					w.Header().Set("Content-Disposition", "attachment; filename=byteterrain-ca.crt")
+					w.Write(root.Raw)
+				})
+			}
+		}
+	}
 	mux.HandleFunc("/api/", s.api)
 	static, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServerFS(static))
@@ -266,6 +286,9 @@ func (s *server) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'")
 		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/manifest.webmanifest" {
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		cross.ServeHTTP(w, r)
 	})
@@ -308,5 +331,18 @@ func serve(c Config, override bool) error {
 	}()
 	log.Printf("ByteTerrain http://%s · unauthenticated, trusted networks only", c.address())
 	srv := http.Server{Addr: c.address(), Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
-	return srv.ListenAndServe()
+	if c.HTTPSPort == 0 {
+		return srv.ListenAndServe()
+	}
+	secure := http.Server{Addr: net.JoinHostPort(c.Host, fmt.Sprint(c.HTTPSPort)), Handler: srv.Handler, ReadHeaderTimeout: srv.ReadHeaderTimeout, IdleTimeout: srv.IdleTimeout}
+	listener, err := net.Listen("tcp", secure.Addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	log.Printf("ByteTerrain https://%s", secure.Addr)
+	failures := make(chan error, 2)
+	go func() { failures <- secure.ServeTLS(listener, c.TLSCert, c.TLSKey) }()
+	go func() { failures <- srv.ListenAndServe() }()
+	return <-failures
 }

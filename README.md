@@ -7,7 +7,7 @@
 
 ByteTerrain maps the space your files occupy on Linux. Run a one-time scan for a portable SVG, or keep a live storage dashboard on your LAN. One binary includes the scanner, SQLite index, web server and interface. No cloud account, external scripts or telemetry.
 
-[Install](#install) · [Scan](#scan) · [Dashboard](#dashboard) · [System service](#system-service) · [Options](#options) · [Development](#development)
+[Install](#install) · [Scan](#scan) · [Dashboard](#dashboard) · [Install as an app](#install-as-an-app) · [System service](#system-service) · [Options](#options) · [Development](#development)
 
 ![ByteTerrain dashboard with sample storage data](docs/desktop.png)
 
@@ -57,6 +57,23 @@ All targets scan sequentially at startup and after each interval. Manual scans r
 
 <br clear="right">
 
+## Install as an app
+
+Open ByteTerrain on localhost or over HTTPS with a certificate trusted by your device. A private LAN address over plain HTTP supports the dashboard only. In the dashboard, open **Settings → Install ByteTerrain**. If your browser handles installation itself, use its app installation menu. On iPhone and iPad, use **Share → Add to Home Screen**.
+
+The installed app launches in its own window. After the first online visit, the interface can open offline and reconnect automatically. The service worker caches only static interface files. Scans, live status and report downloads require a connection to the server.
+
+You can use an HTTPS reverse proxy or enable a second listener directly.
+
+```sh
+./byteterrain serve /mnt/storage --port 8080 --https-port 8443 \
+  --tls-cert /etc/byteterrain/chain.pem --tls-key /etc/byteterrain/server.key
+```
+
+The same options work with `service install`. Grant the service account read access to both files and keep the private key restricted. Use a certificate valid for the hostname or IP you open. Restart the service after renewing the certificate. If the certificate chain ends with a self-signed CA, its public certificate is available at `/byteterrain-ca.crt`. Before trusting a private CA, verify its SHA-256 fingerprint through an independent trusted channel.
+
+HTTPS uses the same bind address as HTTP. Both listeners remain unauthenticated. Restrict access to a trusted network.
+
 ## System service
 
 On a systemd host with `useradd` and `runuser`, install directly from the extracted binary.
@@ -87,6 +104,9 @@ Remove the unit and installed binary with `sudo byteterrain service uninstall`. 
 | --- | --- | --- |
 | `--host` | `0.0.0.0` | HTTP bind address |
 | `--port` | `8080` | HTTP port |
+| `--https-port` | Off | Additional HTTPS port |
+| `--tls-cert` | | Server certificate chain in PEM format |
+| `--tls-key` | | Private key in PEM format |
 | `--interval` | `1h` | Delay after a scan, minimum 1 minute |
 | `--no-schedule` | Off | Wait for manual scans |
 | `--output` | `./byteterrain-data` | Private data directory for scan and serve |

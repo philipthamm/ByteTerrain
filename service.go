@@ -57,6 +57,13 @@ func install(c Config, resetSchedule bool) error {
 			return e
 		}
 	}
+	if c.HTTPSPort > 0 {
+		for _, file := range []string{c.TLSCert, c.TLSKey} {
+			if exec.Command("runuser", "-u", "byteterrain", "--", "test", "-r", file).Run() != nil {
+				return fmt.Errorf("byteterrain cannot read %q", file)
+			}
+		}
+	}
 	for _, t := range c.Targets {
 		for _, flag := range []string{"-r", "-x"} {
 			if exec.Command("runuser", "-u", "byteterrain", "--", "test", flag, t.Path).Run() != nil {
@@ -117,6 +124,9 @@ func install(c Config, resetSchedule bool) error {
 			resp.Body.Close()
 			if resp.StatusCode == 200 && exec.Command("systemctl", "is-active", "--quiet", "byteterrain").Run() == nil {
 				fmt.Println("ByteTerrain is running without authentication on", url(host))
+				if c.HTTPSPort > 0 {
+					fmt.Println("HTTPS enabled on port", c.HTTPSPort)
+				}
 				if c.Host == "0.0.0.0" || c.Host == "" {
 					ips, _ := net.InterfaceAddrs()
 					for _, addr := range ips {

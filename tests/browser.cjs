@@ -90,6 +90,28 @@ async function run() {
         (n) => current.Reports.length >= n,
         mobile ? 3 : 2,
       );
+      await p.waitForFunction(() => navigator.serviceWorker.controller);
+      const session = await p.context().newCDPSession(p);
+      const manifest = await session.send("Page.getAppManifest");
+      assert.equal(JSON.parse(manifest.data).display, "standalone");
+      assert.deepEqual(manifest.errors, []);
+      const installability = await session.send("Page.getInstallabilityErrors");
+      assert.deepEqual(installability.installabilityErrors, []);
+      const paths = await p.evaluate(async () => {
+        const cache = await caches.open("byteterrain-ui-v1");
+        return (await cache.keys()).map((req) => new URL(req.url).pathname);
+      });
+      assert(paths.includes("/") && paths.includes("/app.js"));
+      assert(
+        !paths.some((path) => path.startsWith("/api/") || path === "/events"),
+      );
+      await p.context().setOffline(true);
+      await p.reload({ waitUntil: "domcontentloaded" });
+      await p.waitForSelector("#offline");
+      assert(await p.locator("#scan").isDisabled());
+      assert.equal(await p.locator(".entry").count(), 0);
+      await p.context().setOffline(false);
+      await p.waitForSelector("#tree .entry", { timeout: 10000 });
       assert.deepEqual(errors, []);
       await p.close();
     }

@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="ByteTerrain" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>ByteTerrain</title>
     <link rel="icon" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/touch.png" />
@@ -21,13 +25,15 @@
           ><i data-icon="down"></i
         ></label>
         <div class="tools">
-          <button id="scan" title="Scan now" data-icon="scan"></button>
+          <button disabled id="scan" title="Scan now" data-icon="scan"></button>
           <button
+            disabled
             id="history"
             title="Report history"
             data-icon="history"
           ></button>
           <button
+            disabled
             id="download"
             title="Download SVG"
             data-icon="download"
@@ -56,6 +62,9 @@
           ><strong id="files">—</strong>
         </div>
       </section>
+      <div id="offline" role="status" hidden>
+        Offline · Waiting for the server
+      </div>
       <div id="progress" hidden></div>
       <div role="alert" id="error"></div>
       <section id="panel">

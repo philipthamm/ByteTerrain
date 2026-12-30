@@ -4,6 +4,7 @@ const paths = {
   drive: "M3 14h18l-3-10H6L3 14v6h18v-6 M7 17h1m3 0h1",
   down: "m6 9 6 6 6-6",
   back: "m10 5-7 7 7 7M3 12h17",
+  install: "M10 3H4v15h16v-6M9 21h6M16 2v9m-4-4 4 4 4-4",
   scan: "M3 10V4h6M15 4h6v6M21 14v6h-6M9 20H3v-6M6 12h12",
   stop: "M5 5h14v14H5Z",
   history: "M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2",
@@ -113,10 +114,71 @@ $("#history").onclick = () => {
   }
 };
 $("#scan").onclick = () => post(state.Active >= 0 ? "cancel" : "scan");
+let installPrompt;
+const standalone = () =>
+  window.matchMedia("(display-mode: standalone)").matches ||
+  navigator.standalone;
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker
+    .register("/sw.js", { updateViaCache: "none" })
+    .catch((error) => console.warn("Offline launch unavailable", error));
+}
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installPrompt = event;
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  dialog.close();
+});
+async function installApp() {
+  if (installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null;
+    await prompt.prompt();
+    dialog.close();
+    return;
+  }
+  modal("Install ByteTerrain");
+  if (!window.isSecureContext) {
+    content.textContent = "Open ByteTerrain over trusted HTTPS to install it.";
+    try {
+      const res = await fetch("/app-config.json");
+      const config = await res.json();
+      if (config.httpsPort) {
+        const url = new URL("/", location.href);
+        url.protocol = "https:";
+        url.port = config.httpsPort;
+        button(content, "Open HTTPS", () => location.assign(url)).className =
+          "primary";
+      }
+    } catch {}
+    return;
+  }
+  content.textContent =
+    "On iPhone or iPad, use Share → Add to Home Screen. In Chrome or Edge, open the browser menu and choose Install ByteTerrain or Install app.";
+}
+function setConnected(connected) {
+  $("#offline").hidden = connected;
+  $("#scan").disabled = !connected;
+  $("#history").disabled = !connected || !current?.Reports?.length;
+  $("#download").disabled = !connected || !report;
+  if (!connected) $("#progress").hidden = true;
+}
+window.addEventListener("offline", () => setConnected(false));
+if (!navigator.onLine) setConnected(false);
 $("#settings").onclick = () => {
-  modal("Scan schedule");
+  modal("Settings");
+  if (!standalone()) {
+    const install = button(content, "", installApp);
+    const glyph = el("i");
+    icon(glyph, "install");
+    install.append(glyph, "Install ByteTerrain");
+  }
+  if (!state || !$("#offline").hidden) return;
+
   const label = el("label");
-  label.textContent = "Interval for all targets (1m, 6h, 24h)";
+  label.textContent = "Scan interval for all targets (1m, 6h, 24h)";
   const input = el("input");
   input.value = state.Interval || "1h";
   label.append(input);
@@ -129,9 +191,10 @@ $("#settings").onclick = () => {
   );
 };
 const events = new EventSource("/events");
-events.onerror = () => ($("#error").textContent = "Reconnecting…");
+events.onerror = () => setConnected(false);
 events.onmessage = (e) => {
   state = JSON.parse(e.data);
+  setConnected(true);
   if (!target.length)
     for (const t of state.Targets) target.add(new Option(t.Path));
   update();
