@@ -254,14 +254,88 @@ function update() {
   }
 }
 let selected = null,
-  selectedRow = null;
-function choose(node, row, parents) {
+  selectedRow = null,
+  treeRoot,
+  activeParts = [],
+  pathRevision = 0;
+const pathField = $("#current-path"),
+  copyPath = $("#copy-path"),
+  copyStatus = $("#copy-status");
+function fullPath(parts) {
+  return parts.length
+    ? current.Path.replace(/\/$/, "") + "/" + parts.join("/")
+    : current.Path;
+}
+function setPath(parts) {
+  activeParts = parts;
+  pathField.textContent = fullPath(parts);
+  copyPath.textContent = "Copy path";
+  copyStatus.textContent = "";
+  return ++pathRevision;
+}
+copyPath.onclick = async () => {
+  const path = pathField.textContent,
+    revision = pathRevision;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(path);
+    copied = true;
+  } catch {
+    if (revision !== pathRevision) return;
+    const range = document.createRange(),
+      selection = window.getSelection();
+    range.selectNodeContents(pathField);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const copyText = (event) => {
+      event.clipboardData.setData("text/plain", path);
+      event.preventDefault();
+    };
+    document.addEventListener("copy", copyText);
+    try {
+      copied = document.execCommand("copy");
+    } finally {
+      document.removeEventListener("copy", copyText);
+    }
+  }
+  if (revision !== pathRevision) return;
+  copyPath.textContent = copied ? "Copied" : "Copy failed";
+  copyStatus.textContent = copied
+    ? "Path copied"
+    : "Path selected for manual copying";
+};
+function markRow(row) {
   selectedRow?.classList.remove("selected");
   selectedRow?.querySelector(".name").removeAttribute("aria-current");
   selectedRow = row;
+  row?.classList.add("selected");
+  row?.querySelector(".name").setAttribute("aria-current", "true");
+}
+async function revealPath(parts) {
+  const revision = setPath(parts);
+  let entry = treeRoot;
+  markRow(null);
+  for (const name of parts) {
+    if (!entry || revision !== pathRevision) return;
+    const parent = entry;
+    parent.setExpanded(true);
+    entry = await parent.findChild(name, revision);
+  }
+  if (!entry || revision !== pathRevision) return;
+  markRow(entry.row);
+  if (entry.node.Folder) entry.setExpanded(true);
+  const tree = $("#tree"),
+    bounds = tree.getBoundingClientRect(),
+    row = entry.row.getBoundingClientRect();
+  if (row.top < bounds.top) tree.scrollTop += row.top - bounds.top;
+  if (row.bottom > bounds.bottom) tree.scrollTop += row.bottom - bounds.bottom;
+  return entry;
+}
+function choose(node, row, parents) {
+  const parts = node.ID ? [...parents, node].map((n) => n.Name) : [];
+  setPath(parts);
+  markRow(row);
   selected = { ...node, parents };
-  row.classList.add("selected");
-  row.querySelector(".name").setAttribute("aria-current", "true");
   if (
     boxes.some((b) => b.ID === node.ID && node.ID && b.W >= 8 && b.H >= 8) ||
     (!node.ID && !trail.length && $("#detail").hidden && boxes.length)
@@ -277,17 +351,18 @@ function choose(node, row, parents) {
 }
 function resetTree() {
   selected = null;
-  selectedRow = null;
+  markRow(null);
   $("#directory").hidden = !report;
   const root = $("#tree");
   root.replaceChildren();
   root.scrollTop = 0;
-  if (report)
-    addEntry(
-      root,
-      { ID: 0, Name: current.Path, Bytes: current.Bytes, Folder: true },
-      [],
-    );
+  treeRoot = report
+    ? addEntry(
+        root,
+        { ID: 0, Name: current.Path, Bytes: current.Bytes, Folder: true },
+        [],
+      )
+    : null;
 }
 function addEntry(parent, node, parents) {
   const row = el("div"),
@@ -300,55 +375,67 @@ function addEntry(parent, node, parents) {
   row.append(name);
   parent.append(row, children);
   children.hidden = true;
-  let loaded = false,
-    busy = false;
-  async function populate(offset = 0) {
-    if (busy) return;
-    busy = true;
+  const entries = new Map();
+  const branch = node.ID ? [...parents, node] : parents;
+  let nextOffset = 0,
+    pending;
+  function populate() {
+    return (pending ??= loadPage().finally(() => (pending = null)));
+  }
+  async function loadPage() {
+    const offset = nextOffset;
     const more = children.querySelector(":scope > .more");
     try {
       const res = await fetch(url("tree", { id: node.ID, offset, report }));
       if (!res.ok) throw Error(await res.text());
       const page = await res.json();
       if (!row.isConnected) return;
-      loaded = true;
       more?.remove();
       for (const item of page.items)
-        addEntry(
-          children,
-          item,
-          [...parents, node].filter((n) => n.ID !== 0),
-        );
+        entries.set(item.Name, addEntry(children, item, branch));
+      nextOffset = page.more ? offset + page.items.length : null;
       if (page.more)
-        button(children, "Show more", () =>
-          populate(offset + page.items.length),
-        ).className = "more";
-      if (!page.items.length) {
+        button(children, "Show more", populate).className = "more";
+      if (!page.items.length && offset === 0) {
         toggle.disabled = true;
         toggle.title = "Empty folder";
         toggle.setAttribute("aria-expanded", "false");
+        children.hidden = true;
       }
+      return true;
     } catch (error) {
       if (row.isConnected) {
         more?.remove();
-        button(children, "Retry", () => populate(offset)).className = "more";
+        button(children, "Retry", populate).className = "more";
       }
-    } finally {
-      busy = false;
     }
   }
+  async function findChild(name, revision) {
+    while (
+      revision === pathRevision &&
+      !entries.has(name) &&
+      nextOffset !== null
+    ) {
+      if (!(await populate())) break;
+    }
+    return entries.get(name);
+  }
   let toggle;
+  function setExpanded(expanded) {
+    if (toggle.disabled || children.hidden === !expanded) return;
+    children.hidden = !expanded;
+    toggle.setAttribute("aria-expanded", String(expanded));
+    icon(toggle, "down", (expanded ? "Collapse " : "Expand ") + node.Name);
+    if (nextOffset === 0 && expanded) populate();
+  }
   if (node.Folder) {
     toggle = button(name, "", () => {
-      children.hidden = !children.hidden;
-      toggle.setAttribute("aria-expanded", String(!children.hidden));
-      icon(
-        toggle,
-        "down",
-        (children.hidden ? "Expand " : "Collapse ") + node.Name,
-      );
-      if (!loaded && !children.hidden) populate();
-      if (children.hidden && children.contains(selectedRow))
+      setExpanded(children.hidden);
+      if (
+        children.hidden &&
+        activeParts.length > branch.length &&
+        branch.every((ancestor, i) => ancestor.Name === activeParts[i])
+      )
         choose(node, row, parents);
     });
     toggle.className = "toggle";
@@ -383,15 +470,13 @@ function addEntry(parent, node, parents) {
   row.onclick = (e) => {
     if (!e.target.closest("button")) select.click();
   };
-  if (!node.ID) toggle.click();
+  return { node, row, parents, findChild, setExpanded };
 }
 $("#detail").onclick = () => openFolder(trail);
 function openFolder(next, fromTree = false) {
   if (!fromTree) {
-    selectedRow?.classList.remove("selected");
-    selectedRow?.querySelector(".name").removeAttribute("aria-current");
-    selectedRow = null;
     selected = null;
+    revealPath(next.map((node) => node.Name));
   }
   $("#detail").hidden = true;
   trail = next;
@@ -422,7 +507,8 @@ async function load() {
     return;
   }
   const sameParent =
-    (selected?.parents.at(-1)?.ID || 0) === (trail.at(-1)?.ID || 0);
+    selected?.parents &&
+    (selected.parents.at(-1)?.ID || 0) === (trail.at(-1)?.ID || 0);
   try {
     const res = await fetch(
       url("map", {
@@ -437,7 +523,7 @@ async function load() {
     const data = await res.json();
     if (request !== serial) return;
     if (
-      selected &&
+      selected?.parents &&
       !sameParent &&
       !data.some((b) => b.ID === selected.ID && b.W >= 8 && b.H >= 8)
     ) {
@@ -682,31 +768,40 @@ map.onpointermove = (e) => {
 };
 map.onpointerleave = () => (tip.hidden = true);
 map.onpointercancel = (e) => pointers.delete(e.pointerId);
-map.onpointerup = (e) => {
+map.onpointerup = async (e) => {
   pointers.delete(e.pointerId);
   if (moved) return;
   const b = hit(e);
   if (!b) return;
-  const folder = boxes.find(
-    (a) =>
-      a.Folder &&
-      a.Depth === 0 &&
-      e.offsetX >= a.X * zoom + x &&
-      e.offsetX < (a.X + a.W) * zoom + x &&
-      e.offsetY >= a.Y * zoom + y &&
-      e.offsetY < (a.Y + a.H) * zoom + y,
-  );
+  const folder = b.Folder
+    ? b
+    : !b.ID && boxes.find(
+        (a) =>
+          a.Folder &&
+          a.Depth === 0 &&
+          e.offsetX >= a.X * zoom + x &&
+          e.offsetX < (a.X + a.W) * zoom + x &&
+          e.offsetY >= a.Y * zoom + y &&
+          e.offsetY < (a.Y + a.H) * zoom + y,
+      );
   if (folder) {
     openFolder([...trail, folder]);
     return;
   }
+  const parts = [...trail.map((n) => n.Name), ...b.Path.split("/")];
+  if (b.ID) {
+    selected = b;
+    draw();
+    const revealing = revealPath(parts);
+    const revision = pathRevision;
+    const entry = await revealing;
+    if (revision !== pathRevision) return;
+    if (entry?.node.Folder) {
+      openFolder([...entry.parents, entry.node]);
+      return;
+    }
+  }
   modal(b.Name);
   content.textContent =
-    [current.Path, ...trail.map((a) => a.Name), b.Name]
-      .join("/")
-      .replace(/^\/\//, "/") +
-    "\n" +
-    size(b.Bytes) +
-    " · " +
-    b.Group;
+    (b.ID ? fullPath(parts) + "\n" : "") + size(b.Bytes) + " · " + b.Group;
 };

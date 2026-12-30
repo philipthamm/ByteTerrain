@@ -69,6 +69,11 @@
       <div role="alert" id="error"></div>
       <section id="panel">
         <section id="directory" aria-label="Scan contents" hidden>
+          <div class="path-row">
+            <code id="current-path"></code>
+            <button id="copy-path">Copy path</button>
+            <span id="copy-status" role="status"></span>
+          </div>
           <div class="tree-head">
             <span>Name</span><span>Allocated</span
             ><span title="Share of all scanned bytes">% of scan</span>
