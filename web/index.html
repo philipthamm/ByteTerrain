@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="ByteTerrain" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>ByteTerrain</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/touch.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <div class="brand">
+          <img src="/icon.svg" alt="" />Byte<span>Terrain</span>
+        </div>
+        <label class="drive"
+          ><i data-icon="drive"></i
+          ><select id="target" aria-label="Scan target"></select
+          ><i data-icon="down"></i
+        ></label>
+        <div class="tools">
+          <button disabled id="scan" title="Scan now" data-icon="scan"></button>
+          <button
+            disabled
+            id="history"
+            title="Report history"
+            data-icon="history"
+          ></button>
+          <button
+            disabled
+            id="download"
+            title="Download SVG"
+            data-icon="download"
+          ></button>
+          <button id="settings" title="Settings" data-icon="settings"></button>
+        </div>
+      </nav>
+    </header>
+    <main>
+      <section class="metrics">
+        <div class="usage">
+          <small><i data-icon="drive"></i>Drive used</small
+          ><strong id="used">—</strong><b id="percent"></b>
+          <div class="bar"><div id="fill"></div></div>
+        </div>
+        <div>
+          <small><i data-icon="pie"></i>Drive free</small
+          ><strong id="free">—</strong>
+        </div>
+        <div>
+          <small><i data-icon="folder"></i>Scanned</small
+          ><strong id="bytes">—</strong>
+        </div>
+        <div>
+          <small><i data-icon="file"></i>Files</small
+          ><strong id="files">—</strong>
+        </div>
+      </section>
+      <div id="offline" role="status" hidden>
+        Offline · Waiting for the server
+      </div>
+      <div id="progress" hidden></div>
+      <div role="alert" id="error"></div>
+      <section id="panel">
+        <section id="directory" aria-label="Scan contents" hidden>
+          <div class="tree-head">
+            <span>Name</span><span>Allocated</span
+            ><span title="Share of all scanned bytes">% of scan</span>
+          </div>
+          <div id="tree"></div>
+        </section>
+        <div class="row">
+          <button id="back" title="Go up" data-icon="back"></button>
+          <div id="crumbs"></div>
+          <button id="detail" hidden title="Show all siblings">Detail ×</button>
+          <div class="tools">
+            <button id="minus" title="Zoom out" data-icon="minus"></button
+            ><button id="plus" title="Zoom in" data-icon="plus"></button
+            ><button
+              id="expand"
+              title="Toggle full screen"
+              data-icon="expand"
+            ></button>
+          </div>
+        </div>
+        <div id="viewport">
+          <svg
+            id="map"
+            tabindex="0"
+            aria-label="Storage map. Select a folder to explore."
+          ></svg>
+          <div id="empty">Waiting for scan</div>
+          <div id="tip" hidden></div>
+        </div>
+        <div id="legend"></div>
+      </section>
+      <footer>
+        <span><i data-icon="clock"></i><span id="last"></span></span
+        ><span id="next"></span>
+      </footer>
+    </main>
+    <dialog id="modal">
+      <div class="row">
+        <h2></h2>
+        <button title="Close" data-icon="close"></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+  </body>
+</html>

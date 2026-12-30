@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="108" viewBox="0 0 560 108" font-family="DejaVu Sans, sans-serif" fill="#202732"><g fill="#fff"><g transform="translate(0 6) scale(1.7)">
+ <path  d="M1 47 16 19l8 14-8 14z"/>
+ <path  d="m18 47 8-14 8 14z"/>
+ <path  d="M20 20 31 1q2-2 4 0l11 19z"/>
+ <path  d="M21 23h25L34 44z"/>
+ <path  d="m36 47 12-23 15 23z"/>
+</g><text x="128" y="77" font-size="68" letter-spacing="-3" font-weight="bold">Byte<tspan >Terrain</tspan></text></g></svg>
